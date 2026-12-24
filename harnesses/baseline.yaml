@@ -1,0 +1,59 @@
+version: 1
+name: baseline
+
+context:
+  provider: diff_only
+  tools: []
+  git_history: false
+  conventions_file: null
+  inline_max_bytes: 12000
+  artifact_ttl_seconds: 900
+  max_context_bytes: 24000
+
+agents:
+  - validation
+  - security
+  - performance
+
+policy:
+  min_confidence: 0.5
+  critical: downgrade_never_drop
+  verify_lines: true
+  dedupe: true
+
+memory:
+  provider: none
+  path: null
+
+providers:
+  fast:
+    kind: openai_compatible
+    base_url_env: LLM_BASE_URL
+    model_env: LLM_MODEL
+    api_key_env: LLM_API_KEY
+
+routing:
+  triage: fast
+  validation: fast
+  security: fast
+  performance: fast
+  judge: fast
+
+fallback: null
+
+budget:
+  max_llm_calls: 6
+  max_tokens: 60000
+  max_seconds: 300
+  max_tool_calls: 12
+
+observability:
+  trace: jsonl
+  capture_content: false
+
+verification:
+  provider: deterministic
+  lint: ruff
+
+publish:
+  dry_run: false

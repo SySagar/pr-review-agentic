@@ -95,6 +95,8 @@ class Settings(BaseModel):
     @field_validator("harness_env", mode="before")
     @classmethod
     def _normalize_harness_env(cls, value: Any) -> Any:
+        """Trim and lowercase the harness environment name before validation."""
+
         return value.strip().lower() if isinstance(value, str) else value
 
 
