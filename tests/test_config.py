@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from harness.config import (
     DEFAULT_AGENT_TIMEOUT_SECONDS,
     DEFAULT_DRY_RUN,
+    DEFAULT_HARNESS_ENV,
     DEFAULT_JUDGE_CONFIDENCE_THRESHOLD,
     DEFAULT_LLM_BASE_URL,
     DEFAULT_LLM_MODEL,
@@ -25,6 +26,7 @@ def test_defaults_match_documented_values() -> None:
     assert settings.max_diff_lines == DEFAULT_MAX_DIFF_LINES == 800
     assert settings.dry_run is DEFAULT_DRY_RUN is False
     assert settings.log_level == "INFO"
+    assert settings.harness_env == DEFAULT_HARNESS_ENV == "dev"
     assert settings.llm_api_key.get_secret_value() == ""
     assert settings.github_token.get_secret_value() == ""
     assert settings.github_personal_access_token.get_secret_value() == ""
@@ -47,6 +49,7 @@ def test_environment_values_are_parsed_and_typed() -> None:
             "MAX_DIFF_LINES": "250",
             "DRY_RUN": "true",
             "LOG_LEVEL": "debug",
+            "HARNESS_ENV": "prod",
             "GITHUB_MCP_PR_TOOL": "pull_request_read",
             "GITHUB_MCP_DIFF_TOOL": "get_diff",
             "GITHUB_MCP_COMMENT_TOOL": "add_issue_comment",
@@ -63,6 +66,7 @@ def test_environment_values_are_parsed_and_typed() -> None:
     assert settings.max_diff_lines == 250
     assert settings.dry_run is True
     assert settings.log_level == "DEBUG"
+    assert settings.harness_env == "prod"
     assert settings.github_mcp_pr_tool == "pull_request_read"
     assert settings.github_mcp_diff_tool == "get_diff"
     assert settings.github_mcp_comment_tool == "add_issue_comment"
@@ -167,6 +171,19 @@ def test_invalid_log_level_is_rejected() -> None:
     """Reject unsupported log levels before the app starts."""
     with pytest.raises(ValidationError):
         build_settings(_env={"LOG_LEVEL": "verbose"})
+
+
+def test_invalid_harness_env_is_rejected() -> None:
+    """Only dev and prod are valid harness environments."""
+    with pytest.raises(ValidationError):
+        build_settings(_env={"HARNESS_ENV": "staging"})
+
+
+def test_harness_env_is_normalized() -> None:
+    """Environment names are case-insensitive and trimmed."""
+    settings = build_settings(_env={"HARNESS_ENV": "  PROD  "})
+
+    assert settings.harness_env == "prod"
 
 
 def test_unknown_setting_is_rejected() -> None:

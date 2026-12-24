@@ -24,7 +24,8 @@ dist/
 .env.*
 !.env.example
 
-# Eval cache and logs
+# Local temp artifacts and logs
+.harness-tmp/
 evals/.cache/
 *.log
 

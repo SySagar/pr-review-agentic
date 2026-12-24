@@ -23,8 +23,11 @@ DEFAULT_JUDGE_CONFIDENCE_THRESHOLD = 0.5
 DEFAULT_MAX_DIFF_LINES = 800
 DEFAULT_DRY_RUN = False
 DEFAULT_LOG_LEVEL = "INFO"
+DEFAULT_HARNESS_ENV = "dev"
+DEV_ARTIFACT_DIRNAME = ".harness-tmp"
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+HarnessEnv = Literal["dev", "prod"]
 
 # Environment variable name -> Settings field name.
 _ENV_FIELDS: dict[str, str] = {
@@ -38,6 +41,7 @@ _ENV_FIELDS: dict[str, str] = {
     "MAX_DIFF_LINES": "max_diff_lines",
     "DRY_RUN": "dry_run",
     "LOG_LEVEL": "log_level",
+    "HARNESS_ENV": "harness_env",
     "GITHUB_MCP_PR_TOOL": "github_mcp_pr_tool",
     "GITHUB_MCP_DIFF_TOOL": "github_mcp_diff_tool",
     "GITHUB_MCP_COMMENT_TOOL": "github_mcp_comment_tool",
@@ -71,6 +75,7 @@ class Settings(BaseModel):
     max_diff_lines: int = Field(default=DEFAULT_MAX_DIFF_LINES, gt=0)
     dry_run: bool = DEFAULT_DRY_RUN
     log_level: LogLevel = DEFAULT_LOG_LEVEL
+    harness_env: HarnessEnv = DEFAULT_HARNESS_ENV
 
     # Optional tool-name overrides, applied after runtime discovery (Phase 12).
     github_mcp_pr_tool: str | None = None
@@ -86,6 +91,11 @@ class Settings(BaseModel):
     @classmethod
     def _normalize_log_level(cls, value: Any) -> Any:
         return value.upper() if isinstance(value, str) else value
+
+    @field_validator("harness_env", mode="before")
+    @classmethod
+    def _normalize_harness_env(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
 
 
 def _read_env(env: Mapping[str, str] | None) -> dict[str, Any]:

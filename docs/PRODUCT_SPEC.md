@@ -7,6 +7,8 @@ This is a self project to be shown in an interview, built in **4-5 days**. It de
 
 > This document is the product source of truth. It is written so it can be handed to Open Code as the build brief.
 
+> **Harness update:** the system is now configurable through a validated `harness.yaml` that selects context, agents, policy, memory, model routing, budgets, and observability. Large diff/repo content lives in an ephemeral token-addressed artifact store with TTL cleanup, and evals are mandatory (offline/manual). The detailed component contracts are in [`ARCHITECTURE.md`](../ARCHITECTURE.md) and the build order in [`PLAN.md`](../PLAN.md). Where older fixed-pipeline wording below conflicts, those documents and the harness update win.
+
 ---
 
 ## 1. Goals and constraints
@@ -30,7 +32,11 @@ This is a self project to be shown in an interview, built in **4-5 days**. It de
 | PR size | Test PRs are small: **100-300 lines**. |
 | Comment style | Descriptive, ends with final points, and states each agent's status (finished / not finished / failed / skipped). |
 | Validation rules | Keep **basic** for now (see section 6.1). |
-| Eval agent | **Offline only**: used to test against the eval suite, not at PR time. |
+| Eval suite | **Mandatory, offline only**: used to benchmark harness configs, never at PR time. No response cache required. |
+| Harness config | **YAML + Pydantic**: selects context, agents, policy, memory, routing, budgets, observability. |
+| Context | Bounded inline diff (`diff_only`) or read-only repo tools by token (`repo_tools`). Full repo files/full diffs do not go into the prompt. |
+| Artifacts | Ephemeral temp store: `HARNESS_ENV=dev` uses repo `.harness-tmp/` (gitignored), `prod` uses `$RUNNER_TEMP` in Actions / OS temp; opaque tokens, TTL cleanup, deleted at end of run; no one-shot or read tracking. |
+| Model routing | Three profiles (`fast`, `strong`, optional `local`); `routing` maps each role to one profile; optional single fallback (usually port-forwarded Ollama) with a basic inactive/unavailable message when stopped. No local model required in CI. |
 
 ### Non-goals
 - No web dashboard, no database, no auth system, no multi-language support, no inline per-line review comments (summary comment only for v1), no always-on server.
@@ -109,7 +115,8 @@ flowchart LR
 
 Notes:
 - The free tier for Flash-Lite is currently around 15 requests/minute and 500 requests/day per project. Google changes these limits; verify the live values in [Google AI Studio](https://aistudio.google.com/rate-limit).
-- The project expects only 2-3 LLM calls per review (security, performance, judge), so a single review is cheap. Cache eval responses to stay under the daily cap.
+- The project expects only 2-3 LLM calls per review (security, performance, judge), so a single review is cheap. Model routing is selected in `harness.yaml`; secrets stay in environment variables.
+- Eval runs are manual/offline and repeatable; no eval response cache is required.
 - The code must read provider settings from environment variables only (see section 9), so switching providers needs no code change.
 - `gemini-3.8-flash` is a higher-quality option, but its free quota is much smaller. Change only `LLM_MODEL` to switch.
 - Do not assume a free Claude API tier. Nothing in this project may require paid access.
@@ -120,15 +127,17 @@ Notes:
 
 1. A developer opens or updates a PR. GitHub fires `pull_request` (`opened`, `synchronize`, `reopened`).
 2. The workflow starts on a free runner. A `concurrency` group per PR cancels any older in-flight run.
-3. The harness starts the official GitHub MCP server (Docker, stdio) and connects the review-tools MCP server.
-4. **Fetch:** via MCP, get PR title, description, changed files, and the diff.
-5. **Prepare:** drop lockfiles, generated files, images; compute the set of changed lines (review-tools); if the diff exceeds the size cap, post a short "too large to fully review" comment and stop.
-6. **Fan out:** run the validation, security and performance agents **in parallel** (`asyncio.gather` with `return_exceptions=True`), each with its own timeout (60-90 s).
-7. **Validate:** parse every agent's output with Pydantic; on failure retry **once** with the validation error appended; if it still fails, mark that agent `failed`.
-8. **Code-level filter (deterministic):** dedupe identical findings; drop or downgrade findings that point at lines not present in the diff.
-9. **Judge agent:** receives the diff, the PR description, the surviving findings and each agent's status. It merges overlaps, drops findings below the confidence threshold (start at 0.5), ranks by severity, picks a verdict, and writes the final comment, including the agent status table and final points.
-10. **Post:** one comment is posted on the PR via MCP.
-11. The job ends. Nothing is persisted; the runner is destroyed.
+3. **Load harness:** the CLI validates `harness.yaml`, computes its config hash, creates the ephemeral artifact store and trace budget.
+4. The harness starts the official GitHub MCP server (Docker, stdio) and connects the review-tools MCP server.
+5. **Fetch:** via MCP, get PR title, description, changed files, and the diff.
+6. **Prepare:** drop lockfiles, generated files, images; compute changed lines (review-tools); enforce the size cap; store diff/snapshot content in token-addressed artifacts. Oversized diffs get a short "too large to fully review" comment and stop.
+7. **Context:** build bounded inline context (`diff_only`) or expose read-only repo tools (`read_file`, `grep`, `find_callers`, git hotspots, `REVIEW.md`) via the context broker (`repo_tools`). No unbounded repo/diff injection.
+8. **Fan out:** run configured agents **in parallel** (`asyncio.gather` with `return_exceptions=True`), each with its own timeout and routed hosted profile. Validation is deterministic; security and performance use the LLM.
+9. **Validate:** parse every agent's output with Pydantic; on failure retry **once** with the validation error appended; if it still fails, mark that agent `failed`. Timeout is `not_finished`; exhausted rate limit/budget is `skipped`.
+10. **Code-level policy (deterministic):** dedupe identical findings; drop or downgrade findings that point at lines not present in the diff; enforce confidence policy.
+11. **Judge agent:** merges overlaps, applies the confidence threshold (default 0.5), never drops a critical finding just for low confidence, ranks by severity, picks a verdict, and writes the final review.
+12. **Render & post:** the status table is built in code from the real `AgentRunResult` list. One comment is posted on the PR via MCP, or printed in dry-run.
+13. **Observe & discard:** trace records tokens, retries, call counts, latency, and statuses without PR content by default. Temp artifacts are deleted in `finally`; the job ends and the runner is destroyed.
 
 If the judge fails, the harness posts a **fallback comment built in plain code** (findings sorted by severity plus the status table).
 
@@ -337,9 +346,9 @@ About 10 hand-made small Python PR diffs (100-300 lines), each with `diff.patch`
 
 5. Output a Markdown table to `evals/results.md` and the workflow job summary; paste it into this README.
 
-Practical rules: run each case 2-3 times and average (LLM output varies); cache LLM responses while tuning the scorer so the free Gemini daily quota is not burned; report results honestly even if multi-agent does not win.
+Practical rules: run each case 2-3 times and average (LLM output varies); no eval response cache is required; report results honestly even if multi-agent does not win. The benchmark compares harness YAML configs via `evals/matrix.yaml` (context, agent set, policy, routing) on the same dataset.
 
-Run via the manual `eval.yml` workflow or `python -m evals.run_eval`.
+Run via the manual `eval.yml` workflow or `python -m evals.run_eval --matrix evals/matrix.yaml`.
 
 ---
 
@@ -399,7 +408,7 @@ Everything below is free to use for this project.
 - Graceful degradation with explicit agent statuses (`finished`, `not_finished`, `failed`, `skipped`)
 - Prompt-injection defense (delimiters, "data not instructions", security agent flags attempts)
 - Provider abstraction through an OpenAI-compatible interface
-- Offline evaluation: labeled dataset, eval agent as grader, precision/recall, and comparison of single agent vs 3 agents vs 3 agents plus judge
+- Offline evaluation (mandatory): labeled dataset, strict matcher/scorer, precision/recall/F1/safety/cost, and comparison of harness configs via `evals/matrix.yaml`
 - Stateless design (no persistence; runner discarded after each run)
 
 ### 12.6 Explicitly not used
@@ -456,7 +465,7 @@ pr-review-bot/
 
 | Risk | Mitigation |
 |---|---|
-| Free-tier rate limits | Use a Flash-Lite model, keep calls to 2-3 per review, cache eval responses |
+| Free-tier rate limits | Use a Flash-Lite fast profile, keep calls to 2-3 per review, run evals manually, enforce budgets |
 | Free models are weaker | Narrow prompts, strict Pydantic validation, honest reporting in the README |
 | Docker image pull slows the run | Acceptable for a demo; |
 | MCP tool names change | Discover via `tools/list`, never hard-code |
@@ -470,7 +479,9 @@ pr-review-bot/
 - Opening or updating a PR on the public sandbox repo automatically produces one descriptive comment with summary, blocking issues, should-fix items, final points, and an agent status table.
 - Killing or timing out one agent still yields a comment that clearly marks that agent as not finished.
 - The prompt-injection test case is flagged and ignored.
-- `evals/results.md` contains the 3-configuration comparison with real numbers.
+- `evals/results.md` contains a real benchmark comparing harness configurations with precision, recall, F1, false alarms, injection results, calls, tokens, and latency.
+- Harness YAML selects context, agents, policy, memory, routing, budgets, and observability without code changes.
+- Artifact store is ephemeral, token-addressed, TTL-cleaned, and deleted at end of run; no PR content is uploaded as a GitHub Actions artifact.
 - No database, no server, no paid service anywhere in the project.
 - README (this file) is updated with final results, a demo GIF/recording, and quick-start steps.
 

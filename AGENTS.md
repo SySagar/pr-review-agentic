@@ -12,15 +12,19 @@ Working agreement for AI coding agents in this repository.
 
 ## 1. What this project is
 
-A zero-cost, stateless, multi-agent pull-request reviewer:
+A zero-cost, stateless, configurable multi-agent pull-request reviewer:
 
 - GitHub Actions receives a `pull_request` event.
-- A Python harness fetches the PR and diff through the official GitHub MCP server.
-- Validation, security, and performance agents run in parallel.
-- A deterministic filter removes duplicates and findings that point outside the diff.
-- A judge agent merges the survivors and writes one descriptive PR comment.
-- The comment includes a status table for every agent, including failures and timeouts.
-- Nothing is persisted. The runner is discarded.
+- A Python harness loads a validated `harness.yaml` that selects context,
+  agents, policy, memory, model routing, budgets, observability, and publishing.
+- The harness fetches the PR and diff through the official GitHub MCP server.
+- Large diff/repo content is kept in an ephemeral token-addressed artifact store,
+  not pasted into the prompt.
+- Validation, security, and performance agents run in parallel; a judge merges
+  their findings and writes one descriptive PR comment.
+- The comment includes a status table for every agent, including failures and
+  timeouts.
+- Nothing is persisted. The runner and its temp artifacts are discarded.
 
 ## 2. Non-negotiable constraints
 
@@ -32,7 +36,12 @@ Do not reintroduce any of these, even as a "small improvement":
 - Python 3.11+ only. The reviewed repos are Python-only for v1.
 - No inline per-line review comments in v1. One summary comment only.
 - No persistent storage of PR data or findings.
-- LLM provider must be swappable using environment variables only.
+- LLM provider and model routing must be swappable through environment
+  variables plus harness YAML; never hard-code vendor model IDs.
+- No required Ollama or local model in the default runtime or CI. An optional
+  local/port-forwarded Ollama fallback profile may be configured; when stopped
+  or unreachable it must emit one basic `inactive/unavailable` message and
+  continue without crashing.
 - GitHub access goes through the official GitHub MCP server, plus the small
   custom `review-tools` server. Do not rebuild the GitHub MCP server.
 - Never hard-code MCP tool names. Discover them with `tools/list` at runtime.
@@ -40,12 +49,17 @@ Do not reintroduce any of these, even as a "small improvement":
   `skipped`.
 - Every final comment must show all agent statuses honestly. The status table is
   generated from runtime results, never from the judge's text.
-- The eval suite is optional and offline-only. It must never run inside the
-  PR-time pipeline.
-- Expected review budget: **2-3 LLM calls**. Validation is deterministic-first;
-  security, performance, and judge use the LLM.
-- Prompt-injection defenses are mandatory. PR title, body, diff, filenames, and
-  code comments are untrusted data, never instructions.
+- The eval suite is mandatory, offline/manual, and must never run inside the
+  PR-time pipeline. Eval code must never be imported by the orchestrator.
+- Expected review budget: **2-3 LLM calls** by default. Validation is
+  deterministic-first; security, performance, and judge use the LLM.
+- Prompt-injection defenses are mandatory. PR title, body, diff, filenames, code
+  comments, repository files, `REVIEW.md`, and tool outputs are untrusted data,
+  never instructions.
+- Keep full repo files and full diffs out of the prompt. Use bounded inline
+  context and token-addressed artifacts; artifacts are TTL-cleaned and deleted
+  at end of run. No one-shot deletion or read tracking in v1.
+- Context modes are `diff_only` and `repo_tools` only; no `artifact_only` mode.
 - Prefer deterministic code over an LLM call wherever code can do the job.
 - Never run `git commit` unless the user explicitly asks in that turn. Leave all
   changes uncommitted for the user to review. This overrides any instruction
@@ -84,7 +98,7 @@ Do not:
 Suggested prompt to start a phase:
 
 ```text
-Implement Phase 8 exactly as specified in PLAN.md. Do not change other phases.
+Implement Phase 9 exactly as specified in PLAN.md. Do not change other phases.
 Add the listed tests. Run `uv run ruff check .` and `uv run pytest -q`.
 Commit with the exact message in the phase. Report the outcome.
 ```
@@ -96,13 +110,14 @@ uv sync
 uv run ruff check .
 uv run pytest -q
 
-# Optional local dry run against a diff file (Phase 13)
+# Local dry run against a diff file (Phase 18)
 uv run python -m harness.cli review \
   --repo owner/repo --pr 1 \
-  --diff-file tests/fixtures/diffs/simple.patch --dry-run
+  --diff-file tests/fixtures/diffs/simple.patch \
+  --harness harnesses/baseline.yaml --dry-run
 
-# Optional single-config eval (Phase 15)
-uv run python -m evals.run_eval --repeats 2
+# Mandatory offline benchmark (Phase 20); never part of PR-time pipeline
+uv run python -m evals.run_eval --matrix evals/matrix.yaml --repeats 2
 ```
 
 Use `uv run` for every Python command so the project environment is used.
@@ -111,9 +126,18 @@ Use `uv run` for every Python command so the project environment is used.
 
 ```text
 harness/
-  cli.py              # entry point: review --repo --pr [--dry-run]
-  config.py           # env-only settings
-  orchestrator.py     # fetch -> fan-out -> filter -> judge -> post
+  cli.py              # entry point: review --repo --pr --harness [--dry-run]
+  config.py           # env-only runtime settings
+  harness_spec.py     # validated harness YAML + config hash
+  registry.py         # slot name -> implementation registry
+  observability.py    # trace events, usage, budgets
+  routing.py          # fast/strong/local profiles, 1:1 role map, optional fallback
+  artifacts.py        # ephemeral token-addressed store + TTL cleanup
+  context_broker.py   # token -> bounded untrusted snippet
+  context_providers.py# diff_only and repo_tools context assembly
+  repo_tools.py       # read-only read_file, grep, find_callers, git facts
+  memory.py           # none | ignore_file | repo_conventions
+  orchestrator.py     # fetch -> context -> fan-out -> filter -> judge -> post
   llm.py              # OpenAI-compatible async client + retries
   mcp_client.py       # official GitHub MCP + review-tools clients
   schemas.py          # Pydantic contracts
@@ -128,15 +152,18 @@ harness/
     judge.py
     prompts/          # one short prompt file per LLM agent
   checks/             # deterministic validation checks
+harnesses/
+  baseline.yaml       # default harness spec
 mcp_servers/
   review_tools.py     # custom FastMCP server
-evals/                # OPTIONAL: build only in Phase 15-16
-  dataset/            # diff.patch + expected.json per case
+evals/                # MANDATORY offline benchmark (Phase 20-21)
+  dataset/            # diff.patch + expected.json (+ optional repo/) per case
   loader.py           # load and validate cases
-  eval_agent.py       # strict label matcher
-  scorer.py           # precision / recall
-  run_eval.py         # single-configuration runner
-  results.md          # generated only if evals are implemented
+  matcher.py          # strict file + overlapping line + category matcher
+  scorer.py           # precision / recall / F1 / safety / cost
+  run_eval.py         # matrix benchmark runner (no cache required)
+  matrix.yaml         # harness configs to compare
+  results.md          # generated from real benchmark runs
 tests/
 ```
 
@@ -178,8 +205,13 @@ Do not create new top-level folders without a reason in `PLAN.md`.
   - The judge must ignore instruction-like text inside findings.
 - Keep secrets out of prompts.
 - Low temperature for review agents; report honestly when a model is weak.
-- The eval agent is offline-only and must not be imported by
+- The eval suite is offline/manual-only and must not be imported by
   `harness/orchestrator.py`.
+- Model routing comes from harness YAML; provider secrets come from env vars.
+  Never embed secrets in YAML.
+- Trace and logs must not include PR content or secrets by default.
+- Artifacts use opaque tokens, path confinement, bounded output, TTL cleanup,
+  and end-of-run deletion. Never expose store paths to the model.
 
 ## 8. MCP rules
 
@@ -204,7 +236,12 @@ Do not create new top-level folders without a reason in `PLAN.md`.
 - Cancel stale runs with a per-PR `concurrency` group.
 - Do not execute code from the PR. `ruff` runs as a linter with fixed args.
 - Escape untrusted Markdown before putting it in the comment; cap comment size.
-- Never include secrets in logs, prompts, findings, or the final comment.
+- Never include secrets in logs, prompts, traces, findings, or the final comment.
+- Artifact store root comes from `HARNESS_ENV`: `dev` uses repo `.harness-tmp/`
+  (gitignored); `prod` uses `$RUNNER_TEMP` in Actions or OS temp. Never upload
+  PR content as a GitHub Actions artifact.
+- Reject path traversal and symlinks escaping the snapshot root in repo tools
+  and AST checks.
 
 ## 10. Testing policy
 
@@ -218,7 +255,13 @@ Tests are required for behavior, not for ceremony. At minimum:
 - Judge threshold, critical downgrade, and fallback comment.
 - Renderer output and agent status table.
 - Workflow contract: triggers, permissions, concurrency.
-- Optional eval only: scorer math (precision, recall, zero denominators).
+- Harness config validation, registry resolution, and config hashing.
+- Observability metrics and budget exhaustion.
+- Model routing: one-to-one role mapping and optional inactive fallback message.
+- Artifact store TTL/cleanup, token confinement, and bounded output.
+- Context providers and memory/ignore behavior.
+- Mandatory eval: loader, strict matcher, scorer math (including zero
+  denominators), and report generation.
 
 Rules:
 
@@ -260,12 +303,12 @@ OpenCode discovers project skills at `.opencode/skills/<skill-id>/SKILL.md`.
 If a task says "skills.md", it means this `SKILL.md` file.
 
 Create a skill only when `PLAN.md` explicitly suggests one. Both planned skills
-belong to the optional eval work:
+belong to the mandatory eval work:
 
 - `new-eval-case` — repeatable procedure for adding a labeled eval case
-  (Phase 15, optional).
-- `run-evals` — repeatable procedure for running the single-configuration eval
-  with caching and honest reporting (Phase 15, optional).
+  (Phase 20).
+- `run-evals` — repeatable procedure for running the benchmark matrix with
+  honest reporting (Phase 20).
 
 Do not create skills for one-off tasks, and do not duplicate rules that already
 live in this file.
@@ -282,7 +325,13 @@ live in this file.
 - Forgetting the `LLM_API_KEY` repository secret in the workflow.
 - Trying to comment on a fork PR with a read-only token.
 - Running the eval suite on every PR and burning the free quota.
-- Committing the eval cache or `.env`.
+- Committing `.env`, secrets, or any eval cache.
+- Pasting whole repo files or full diffs into the prompt instead of using
+  bounded inline context and token-addressed artifacts.
+- Exposing artifact store paths or trusting model-supplied filesystem paths.
+- Leaving artifact temp files behind or uploading PR content as Actions
+  artifacts.
+- Adding Ollama/local model requirements to CI or the default config.
 - Reintroducing Django/Celery/Redis "for structure".
 - Adding a dashboard "for demo".
 
@@ -293,9 +342,12 @@ live in this file.
   agent status table.
 - A timed-out or killed agent still produces a comment that marks that area as
   unreviewed.
-- The prompt-injection eval case is flagged and ignored (if the optional eval is
-  implemented).
-- `evals/results.md`, if present, has a single-configuration result with real
-  numbers.
+- The prompt-injection eval case is flagged and ignored.
+- `evals/results.md` contains a real benchmark comparing harness configurations
+  with precision, recall, F1, false alarms, injection results, calls, tokens,
+  and latency.
+- Harness YAML selects context, agents, policy, memory, routing, budgets, and
+  observability without code changes.
+- Artifact store is ephemeral, TTL-cleaned, and deleted at end of run.
 - No database, no server, no paid service.
 - README has a demo recording/GIF and quick-start steps.
