@@ -500,12 +500,12 @@ needed. A default `baseline.yaml` reproduces the current pipeline.
 | 9.1 | Tech | Add `HarnessSpec` Pydantic model | Defines `version`, `name`, `context`, `agents`, `policy`, `memory`, `routing`, `budget`, `observability`, `verification`, and `publish` sections | Typed harness contract |
 | 9.2 | Tech | Add the component registry | Maps slot names to registered implementations with `register()` / `resolve()` helpers | No arbitrary imports from YAML |
 | 9.3 | Tech | Add the YAML loader | Parses file text, validates ranges, rejects unknown keys or slot implementations, computes a stable config hash, and interpolates only env variable names for secrets | Loadable harness spec |
-| 9.4 | Tech | Add `harnesses/baseline.yaml` | Diff-only context, validation + security + performance agents, policy 0.5, no memory, one hosted model profile | Default harness |
+| 9.4 | Tech | Add root `harness_baseline.yml` | Diff-only context, validation + security + performance agents, policy 0.5, no memory, one hosted model profile | Default harness |
 | 9.5 | Tech | Add a per-run runtime factory | Builds selected components from a `HarnessSpec`; tests inject fakes for components that are not implemented yet | Config-driven assembly |
 | 9.6 | Test | Add harness-spec tests | Valid baseline, unknown slot/implementation error, invalid ranges, stable hash, secret values never appear in parsed config errors | Contract safety |
 
 **Files:** `harness/harness_spec.py`, `harness/registry.py`,
-`harnesses/baseline.yaml`, `tests/test_harness_spec.py`.
+`harness_baseline.yml`, `tests/test_harness_spec.py`.
 
 **Tests:** required. Cover all slot validation, unknown implementations,
 missing required fields, default values, hash stability, and secret redaction.
@@ -514,7 +514,7 @@ missing required fields, default values, hash stability, and secret redaction.
 
 **Acceptance:**
 
-- Loading `harnesses/baseline.yaml` succeeds and matches current defaults.
+- Loading `harness_baseline.yml` succeeds and matches current defaults.
 - An unknown slot name or implementation name fails with a clear error before
   any LLM call.
 - YAML contains provider env variable names, never secret values.
@@ -592,7 +592,7 @@ inactive/unavailable message.
 | 11.7 | Test | Add routing tests | One-to-one role lookup, unknown profile error, optional single fallback, inactive/unavailable local fallback message, budget interaction, secret redaction | Routing proven |
 
 **Files:** `harness/routing.py`, `tests/test_routing.py`, updates to
-`harness/harness_spec.py` and `harnesses/baseline.yaml`.
+`harness/harness_spec.py` and `harness_baseline.yml`.
 
 **Tests:** required. Use fake transports/providers; never call a real network.
 An optional experiment-only profile can point at an externally exposed local
@@ -913,7 +913,7 @@ Assert dry-run never calls the post port and `--harness` selects the right spec.
 **Acceptance:**
 
 - `uv run python -m harness.cli review --help` works.
-- `--harness harnesses/baseline.yaml` selects the configured runtime.
+- `--harness harness_baseline.yml` selects the configured runtime.
 - `--dry-run` prints the comment and does not post.
 - `--diff-file` works without GitHub or Docker.
 - `--trace-out` writes redacted metrics without PR content by default.
@@ -925,7 +925,7 @@ Assert dry-run never calls the post port and `--harness` selects the right spec.
 uv run python -m harness.cli review --help
 uv run python -m harness.cli review --repo owner/repo --pr 1 \
   --diff-file tests/fixtures/diffs/simple.patch \
-  --harness harnesses/baseline.yaml --dry-run
+  --harness harness_baseline.yml --dry-run
 uv run pytest tests/test_cli.py -q
 ```
 
@@ -1113,7 +1113,7 @@ uv run pytest -q
 uv run python -m harness.cli review --help
 uv run python -m harness.cli review --repo owner/repo --pr 1 \
   --diff-file tests/fixtures/diffs/simple.patch \
-  --harness harnesses/baseline.yaml --dry-run
+  --harness harness_baseline.yml --dry-run
 ```
 
 ---

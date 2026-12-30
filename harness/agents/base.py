@@ -27,6 +27,7 @@ from pydantic import BaseModel, ValidationError
 from harness.config import DEFAULT_AGENT_TIMEOUT_SECONDS
 from harness.errors import LLMError, LLMResponseError, RateLimitExhausted
 from harness.llm import LLMClient
+from harness.observability import BudgetExceeded, NoOpTraceRecorder, TraceRecorder
 from harness.schemas import AgentOutput, AgentRunResult, AgentStatus, Finding
 from harness.utils import (
     describe_error,
@@ -134,6 +135,7 @@ class AgentRunner:
         *,
         prompts_dir: Path | None = None,
         timeout_seconds: float | None = None,
+        trace: TraceRecorder | None = None,
     ) -> None:
         if timeout_seconds is not None and timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -141,8 +143,26 @@ class AgentRunner:
         self._llm = llm
         self._prompts_dir = Path(prompts_dir) if prompts_dir is not None else DEFAULT_PROMPTS_DIR
         self._timeout_seconds = timeout_seconds
+        self._trace = trace if trace is not None else NoOpTraceRecorder()
 
     async def run(
+        self,
+        spec: AgentSpec,
+        *,
+        title: str = "",
+        body: str = "",
+        diff: str = "",
+    ) -> AgentRunResult:
+        """Run an agent inside an outer trace span."""
+
+        with self._trace.span("agent", agent=spec.name) as span:
+            result = await self._run(spec, title=title, body=body, diff=diff)
+            span.set_status(result.status.value)
+            span.set_attribute("agent_duration_ms", result.duration_ms)
+            span.set_attribute("finding_count", len(result.findings))
+            return result
+
+    async def _run(
         self,
         spec: AgentSpec,
         *,
@@ -216,6 +236,13 @@ class AgentRunner:
                     started=started,
                     error="LLM rate limit exhausted after retries",
                 )
+            except BudgetExceeded as exc:
+                return self._result(
+                    spec,
+                    AgentStatus.skipped,
+                    started=started,
+                    error=str(exc),
+                )
             except LLMResponseError as exc:
                 last_error = describe_error(exc)
             except LLMError as exc:
@@ -247,10 +274,10 @@ class AgentRunner:
                     )
 
             if attempt < MAX_OUTPUT_RETRIES:
+                self._trace.emit("agent_retry", agent=spec.name, attempt=attempt + 1)
                 logger.warning(
-                    "agent %s returned invalid output; retrying once: %s",
+                    "agent %s returned invalid output; retrying once",
                     spec.name,
-                    last_error,
                 )
                 attempt_prompt = retry_prompt(user_prompt, last_error or "invalid output")
 
@@ -296,15 +323,14 @@ class AgentRunner:
             duration_ms=elapsed_ms(started),
         )
         level = _STATUS_LOG_LEVELS[status]
-        suffix = f" error={result.error}" if result.error else ""
         logger.log(
             level,
-            "agent %s status=%s duration_ms=%d findings=%d%s",
+            "agent %s status=%s duration_ms=%d findings=%d error_present=%s",
             result.agent,
             result.status.value,
             result.duration_ms or 0,
             len(result.findings),
-            suffix,
+            result.error is not None,
         )
         return result
 

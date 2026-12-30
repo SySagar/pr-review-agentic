@@ -15,7 +15,7 @@ from harness.harness_spec import (
 from harness.registry import ComponentRef, ComponentRegistry, build_default_registry
 from tests.factories.harness_factory import build_harness_yaml
 
-BASELINE_PATH = Path(__file__).resolve().parent.parent / "harnesses" / "baseline.yaml"
+BASELINE_PATH = Path(__file__).resolve().parent.parent / "harness_baseline.yml"
 
 
 def test_baseline_yaml_loads_and_matches_current_defaults() -> None:

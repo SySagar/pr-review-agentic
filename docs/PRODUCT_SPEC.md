@@ -7,7 +7,7 @@ This is a self project to be shown in an interview, built in **4-5 days**. It de
 
 > This document is the product source of truth. It is written so it can be handed to Open Code as the build brief.
 
-> **Harness update:** the system is now configurable through a validated `harness.yaml` that selects context, agents, policy, memory, model routing, budgets, and observability. Large diff/repo content lives in an ephemeral token-addressed artifact store with TTL cleanup, and evals are mandatory (offline/manual). The detailed component contracts are in [`ARCHITECTURE.md`](../ARCHITECTURE.md) and the build order in [`PLAN.md`](../PLAN.md). Where older fixed-pipeline wording below conflicts, those documents and the harness update win.
+> **Harness update:** the system is now configurable through a validated `harness_baseline.yml` that selects context, agents, policy, memory, model routing, budgets, and observability. Large diff/repo content lives in an ephemeral token-addressed artifact store with TTL cleanup, and evals are mandatory (offline/manual). The detailed component contracts are in [`ARCHITECTURE.md`](../ARCHITECTURE.md) and the build order in [`PLAN.md`](../PLAN.md). Where older fixed-pipeline wording below conflicts, those documents and the harness update win.
 
 ---
 
@@ -115,7 +115,7 @@ flowchart LR
 
 Notes:
 - The free tier for Flash-Lite is currently around 15 requests/minute and 500 requests/day per project. Google changes these limits; verify the live values in [Google AI Studio](https://aistudio.google.com/rate-limit).
-- The project expects only 2-3 LLM calls per review (security, performance, judge), so a single review is cheap. Model routing is selected in `harness.yaml`; secrets stay in environment variables.
+- The project expects only 2-3 LLM calls per review (security, performance, judge), so a single review is cheap. Model routing is selected in `harness_baseline.yml`; secrets stay in environment variables.
 - Eval runs are manual/offline and repeatable; no eval response cache is required.
 - The code must read provider settings from environment variables only (see section 9), so switching providers needs no code change.
 - `gemini-3.8-flash` is a higher-quality option, but its free quota is much smaller. Change only `LLM_MODEL` to switch.
@@ -127,7 +127,7 @@ Notes:
 
 1. A developer opens or updates a PR. GitHub fires `pull_request` (`opened`, `synchronize`, `reopened`).
 2. The workflow starts on a free runner. A `concurrency` group per PR cancels any older in-flight run.
-3. **Load harness:** the CLI validates `harness.yaml`, computes its config hash, creates the ephemeral artifact store and trace budget.
+3. **Load harness:** the CLI validates `harness_baseline.yml`, computes its config hash, creates the ephemeral artifact store and trace budget.
 4. The harness starts the official GitHub MCP server (Docker, stdio) and connects the review-tools MCP server.
 5. **Fetch:** via MCP, get PR title, description, changed files, and the diff.
 6. **Prepare:** drop lockfiles, generated files, images; compute changed lines (review-tools); enforce the size cap; store diff/snapshot content in token-addressed artifacts. Oversized diffs get a short "too large to fully review" comment and stop.

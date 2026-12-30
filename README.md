@@ -2,7 +2,7 @@
 
 A **zero-cost, stateless, configurable multi-agent pull-request reviewer**.
 
-When a pull request is opened or updated, a Python harness loads a validated `harness.yaml` and fetches the PR and diff through the official GitHub MCP server. Large diff and repo content stays in an ephemeral token-addressed artifact store instead of filling the prompt. Specialist review agents run in parallel, deterministic policy filters their findings, and a judge merges everything into **one descriptive PR comment**. The comment always shows the real status of every agent. Nothing is stored — the GitHub Actions runner is the worker, the queue, and the only runtime.
+When a pull request is opened or updated, a Python harness loads a validated `harness_baseline.yml` and fetches the PR and diff through the official GitHub MCP server. Large diff and repo content stays in an ephemeral token-addressed artifact store instead of filling the prompt. Specialist review agents run in parallel, deterministic policy filters their findings, and a judge merges everything into **one descriptive PR comment**. The comment always shows the real status of every agent. Nothing is stored — the GitHub Actions runner is the worker, the queue, and the only runtime.
 
 > **Status: early development.** The foundation and specialist agents (Phases 0–8) are implemented and tested. Harness configuration, observability, routing, artifact/context handling, judge, orchestrator, MCP integration, CLI, workflow, and the mandatory offline benchmark are being built phase by phase. See [Project status](#project-status) and [Roadmap](#roadmap).
 >
@@ -51,7 +51,7 @@ flowchart TD
     A[Developer opens or updates a PR] --> B[GitHub Actions<br/>pull_request event]
 
     subgraph Runner[GitHub Actions runner — disposable]
-        B --> C[Harness CLI<br/>loads harness.yaml]
+        B --> C[Harness CLI<br/>loads harness_baseline.yml]
         C --> D[Discover MCP tools<br/>tools/list]
         D --> E[Fetch PR title, body, files, diff]
         E --> F[Prepare diff<br/>drop noise · cap size]
@@ -84,7 +84,7 @@ flowchart TD
 
 1. **Trigger** — `pull_request` fires on `opened`, `synchronize`, or `reopened`.
 2. **Cancel stale work** — a per-PR `concurrency` group cancels older runs.
-3. **Load harness** — the CLI validates `harness.yaml`, computes its config hash, and creates the ephemeral artifact store and trace recorder.
+3. **Load harness** — the CLI validates `harness_baseline.yml`, computes its config hash, and creates the ephemeral artifact store and trace recorder.
 4. **Discover tools** — the harness calls `tools/list` on the official GitHub MCP server and selects tools by capability.
 5. **Fetch** — reads the PR title, body, changed files, and unified diff.
 6. **Prepare** — drops lockfiles, generated files, binaries, and vendored code; computes changed line ranges; enforces `MAX_DIFF_LINES`; stores diff and snapshot content as token-addressed artifacts.
@@ -196,8 +196,7 @@ Deliberately **not** used: Django, Celery, Redis, databases, web servers, fronte
 │   ├── filter.py          # deterministic finding filter
 │   ├── agents/            # validation, security, performance, judge
 │   └── checks/            # deterministic validation checks
-├── harnesses/
-│   └── baseline.yaml      # default harness spec (planned)
+├── harness_baseline.yml   # default harness spec
 ├── mcp_servers/
 │   └── review_tools.py    # custom MCP server (planned)
 ├── evals/                 # mandatory offline benchmark (Phase 20-21)
@@ -268,7 +267,7 @@ uv run pytest -q
 uv run python -m harness.cli review \
   --repo owner/repo --pr 1 \
   --diff-file tests/fixtures/diffs/simple.patch \
-  --harness harnesses/baseline.yaml --dry-run
+  --harness harness_baseline.yml --dry-run
 ```
 
 ### Mandatory offline eval (once Phase 20 lands)
@@ -294,7 +293,7 @@ The GitHub MCP server's tool names change between releases. The harness calls `t
 
 ### Configurable harness
 
-A validated `harness.yaml` selects the context provider (`diff_only` or `repo_tools`), agent set, policy, memory, model routing, budgets, and observability. Changing the YAML changes the experiment without editing Python. Every run records its config hash in the trace and eval report.
+A validated `harness_baseline.yml` selects the context provider (`diff_only` or `repo_tools`), agent set, policy, memory, model routing, budgets, and observability. Changing the YAML changes the experiment without editing Python. Every run records its config hash in the trace and eval report.
 
 Model routing is intentionally small: `fast`, `strong`, and optional `local` profiles; `routing` maps each role to exactly one profile; an optional single `fallback` profile is tried once if the primary fails. No model is hosted by this project — each profile simply calls an OpenAI-compatible API.
 

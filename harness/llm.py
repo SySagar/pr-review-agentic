@@ -28,6 +28,13 @@ from harness.errors import (
     is_retryable,
 )
 from harness.llm_transport import ChatTransport, OpenAICompatibleTransport
+from harness.observability import (
+    BudgetExceeded,
+    BudgetGuard,
+    NoOpBudgetGuard,
+    NoOpTraceRecorder,
+    TraceRecorder,
+)
 from harness.utils import elapsed_ms
 
 logger = logging.getLogger(__name__)
@@ -58,6 +65,8 @@ class LLMClient:
         sleep: Callable[[float], Awaitable[None]] | None = None,
         max_retries: int = MAX_RETRIES,
         base_backoff_seconds: float = BASE_BACKOFF_SECONDS,
+        trace: TraceRecorder | None = None,
+        budget: BudgetGuard | NoOpBudgetGuard | None = None,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries must be non-negative")
@@ -70,6 +79,8 @@ class LLMClient:
         self._max_retries = max_retries
         self._base_backoff_seconds = base_backoff_seconds
         self._stats = LLMStats()
+        self._trace = trace if trace is not None else NoOpTraceRecorder()
+        self._budget = budget if budget is not None else NoOpBudgetGuard()
 
     @property
     def stats(self) -> LLMStats:
@@ -86,6 +97,21 @@ class LLMClient:
             LLMResponseError: the response was not a single JSON object.
         """
 
+        retries_before = self._stats.retries
+        with self._trace.span("llm_request") as span:
+            try:
+                result = await self._chat_json(system_prompt, user_prompt)
+            except BudgetExceeded:
+                span.set_status("skipped")
+                raise
+            finally:
+                span.set_attribute("retry_count", self._stats.retries - retries_before)
+            span.set_status("finished")
+            return result
+
+    async def _chat_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+        """Perform one logical request, recording a child span per attempt."""
+
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -95,7 +121,9 @@ class LLMClient:
 
         while True:
             try:
-                response = await self._transport.complete(messages)
+                response = await self._request_attempt(messages, attempt)
+            except BudgetExceeded:
+                raise
             except Exception as exc:
                 if is_retryable(exc) and attempt < self._max_retries:
                     attempt += 1
@@ -114,9 +142,40 @@ class LLMClient:
                 self._stats.latency_ms += elapsed_ms(started)
                 raise self._terminal_error(exc) from None
 
-            self._stats.calls += 1
             self._stats.latency_ms += elapsed_ms(started)
             return self._parse_content(response)
+
+    async def _request_attempt(self, messages: list[dict[str, str]], attempt: int) -> Any:
+        """Run and instrument one provider attempt, including usage accounting."""
+
+        self._budget.reserve_llm_call()
+        with self._trace.span("llm_attempt", attempt=attempt + 1) as span:
+            try:
+                response = await asyncio.wait_for(
+                    self._transport.complete(messages),
+                    timeout=self._budget.remaining_seconds(),
+                )
+            except TimeoutError:
+                self._budget.ensure_time_remaining()
+                raise
+            self._stats.calls += 1
+            prompt_tokens, completion_tokens = _usage_tokens(response)
+            total_tokens = prompt_tokens + completion_tokens
+            span.set_attribute(
+                "call_metrics",
+                {
+                    "provider": getattr(self._transport, "provider", None),
+                    "model": getattr(self._transport, "model", None),
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": total_tokens,
+                    "estimated_cost": _estimated_cost(
+                        self._transport, prompt_tokens, completion_tokens
+                    ),
+                },
+            )
+            self._budget.record_tokens(total_tokens)
+            return response
 
     def _parse_content(self, response: Any) -> dict[str, Any]:
         choices = getattr(response, "choices", None)
@@ -160,3 +219,18 @@ def extract_json_object(text: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("response is not a JSON object")
     return value
+
+
+def _usage_tokens(response: Any) -> tuple[int, int]:
+    usage = getattr(response, "usage", None)
+    prompt = getattr(usage, "prompt_tokens", 0) or 0
+    completion = getattr(usage, "completion_tokens", 0) or 0
+    return int(prompt), int(completion)
+
+
+def _estimated_cost(transport: Any, prompt_tokens: int, completion_tokens: int) -> float | None:
+    input_rate = getattr(transport, "input_cost_per_million", None)
+    output_rate = getattr(transport, "output_cost_per_million", None)
+    if input_rate is None and output_rate is None:
+        return None
+    return (prompt_tokens * (input_rate or 0) + completion_tokens * (output_rate or 0)) / 1_000_000

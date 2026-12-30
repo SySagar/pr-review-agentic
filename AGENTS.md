@@ -15,7 +15,7 @@ Working agreement for AI coding agents in this repository.
 A zero-cost, stateless, configurable multi-agent pull-request reviewer:
 
 - GitHub Actions receives a `pull_request` event.
-- A Python harness loads a validated `harness.yaml` that selects context,
+- A Python harness loads a validated `harness_baseline.yml` that selects context,
   agents, policy, memory, model routing, budgets, observability, and publishing.
 - The harness fetches the PR and diff through the official GitHub MCP server.
 - Large diff/repo content is kept in an ephemeral token-addressed artifact store,
@@ -114,7 +114,7 @@ uv run pytest -q
 uv run python -m harness.cli review \
   --repo owner/repo --pr 1 \
   --diff-file tests/fixtures/diffs/simple.patch \
-  --harness harnesses/baseline.yaml --dry-run
+  --harness harness_baseline.yml --dry-run
 
 # Mandatory offline benchmark (Phase 20); never part of PR-time pipeline
 uv run python -m evals.run_eval --matrix evals/matrix.yaml --repeats 2
@@ -152,8 +152,7 @@ harness/
     judge.py
     prompts/          # one short prompt file per LLM agent
   checks/             # deterministic validation checks
-harnesses/
-  baseline.yaml       # default harness spec
+harness_baseline.yml  # default harness spec
 mcp_servers/
   review_tools.py     # custom FastMCP server
 evals/                # MANDATORY offline benchmark (Phase 20-21)

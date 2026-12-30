@@ -37,7 +37,7 @@ flowchart TB
     Dev[Developer] -->|opens or updates PR| GH[GitHub]
     GH -->|pull_request event| WF[GitHub Actions<br/>review.yml]
     WF --> CLI[Harness CLI<br/>harness/cli.py]
-    CLI --> HC[harness.yaml<br/>slot selection]
+    CLI --> HC[harness_baseline.yml<br/>slot selection]
 
     CLI -->|stdio / Docker| GHMCP[Official GitHub MCP server<br/>ghcr.io/github/github-mcp-server]
     GHMCP -->|REST read/write| GHAPI[GitHub API]
@@ -180,8 +180,8 @@ sequenceDiagram
     participant LLM as Hosted LLM
 
     GH->>WF: pull_request (opened / synchronize / reopened)
-    WF->>CLI: review --repo --pr --harness harnesses/baseline.yaml
-    CLI->>CLI: load harness.yaml, create artifact store + trace
+    WF->>CLI: review --repo --pr --harness harness_baseline.yml
+    CLI->>CLI: load harness_baseline.yml, create artifact store + trace
     CLI->>MCP: tools/list, then read PR + diff
     MCP-->>CLI: title, body, files, diff
     CLI->>RT: get_changed_lines / chunk_diff / standards
@@ -602,7 +602,7 @@ Harness selection:
 ```bash
 uv run python -m harness.cli review \
   --repo owner/repo --pr 1 \
-  --harness harnesses/baseline.yaml --dry-run
+  --harness harness_baseline.yml --dry-run
 ```
 
 ## 15. Design decisions

@@ -13,6 +13,7 @@ from typing import Any
 
 from harness.config import Settings
 from harness.llm import LLMClient
+from harness.observability import BudgetGuard, TraceRecorder
 from tests.factories.config_factory import build_settings
 
 DEFAULT_LLM_API_KEY = "sk-super-secret-value"
@@ -99,9 +100,12 @@ def build_http_error(status_code: int = 429, message: str = "boom") -> FakeHTTPE
     return FakeHTTPError(status_code=status_code, message=message)
 
 
-def build_llm_response(content: str | None = '{"ok": true}') -> Any:
+def build_llm_response(
+    content: str | None = '{"ok": true}', *, prompt_tokens: int = 0, completion_tokens: int = 0
+) -> Any:
     return SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+        usage=SimpleNamespace(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens),
     )
 
 
@@ -124,6 +128,8 @@ def build_llm_client(
     settings: Settings | None = None,
     max_retries: int = 2,
     base_backoff_seconds: float = 0.5,
+    trace: TraceRecorder | None = None,
+    budget: BudgetGuard | None = None,
 ) -> tuple[LLMClient, FakeTransport]:
     """Build the real LLM client with a scripted transport for offline tests."""
 
@@ -134,5 +140,7 @@ def build_llm_client(
         sleep=transport.sleep,
         max_retries=max_retries,
         base_backoff_seconds=base_backoff_seconds,
+        trace=trace,
+        budget=budget,
     )
     return client, transport
