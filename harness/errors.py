@@ -18,6 +18,7 @@ from openai import (
 __all__ = [
     "LLMError",
     "LLMResponseError",
+    "ProviderConfigurationError",
     "RateLimitExhausted",
     "http_status",
     "is_rate_limit",
@@ -35,6 +36,10 @@ class RateLimitExhausted(LLMError):
 
 class LLMResponseError(LLMError):
     """Raised when the model response is not a single JSON object."""
+
+
+class ProviderConfigurationError(LLMError):
+    """A configured provider profile cannot be resolved from its environment."""
 
 
 def http_status(exc: BaseException) -> int | None:

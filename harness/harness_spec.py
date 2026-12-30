@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -25,6 +25,7 @@ __all__ = [
     "MemorySpec",
     "ObservabilitySpec",
     "PolicySpec",
+    "ProviderProfile",
     "ProviderSpec",
     "PublishSpec",
     "RoutingSpec",
@@ -36,7 +37,8 @@ __all__ = [
 ]
 
 _ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
-_PROFILE_NAME = re.compile(r"^[a-z][a-z0-9_-]*$")
+ProviderProfile = Literal["fast", "strong", "local"]
+_PROVIDER_PROFILES = frozenset(get_args(ProviderProfile))
 
 
 class HarnessConfigError(ValueError):
@@ -127,11 +129,11 @@ class ProviderSpec(_Section):
 class RoutingSpec(_Section):
     """Map each review role to exactly one configured provider profile."""
 
-    triage: str = "fast"
-    validation: str = "fast"
-    security: str = "fast"
-    performance: str = "fast"
-    judge: str = "fast"
+    triage: ProviderProfile = "fast"
+    validation: ProviderProfile = "fast"
+    security: ProviderProfile = "fast"
+    performance: ProviderProfile = "fast"
+    judge: ProviderProfile = "fast"
 
     def as_map(self) -> dict[str, str]:
         """Return the role-to-profile mapping as a plain dictionary."""
@@ -179,7 +181,7 @@ class HarnessSpec(_Section):
     memory: MemorySpec = Field(default_factory=MemorySpec)
     providers: dict[str, ProviderSpec] = Field(min_length=1)
     routing: RoutingSpec = Field(default_factory=RoutingSpec)
-    fallback: str | None = None
+    fallback: ProviderProfile | None = None
     budget: BudgetSpec = Field(default_factory=BudgetSpec)
     observability: ObservabilitySpec = Field(default_factory=ObservabilitySpec)
     verification: VerificationSpec = Field(default_factory=VerificationSpec)
@@ -199,10 +201,10 @@ class HarnessSpec(_Section):
     @field_validator("providers")
     @classmethod
     def _check_profile_names(cls, providers: dict[str, ProviderSpec]) -> dict[str, ProviderSpec]:
-        """Require lowercase provider profile names such as ``fast`` or ``local``."""
+        """Restrict profile names to the supported v1 profiles."""
 
-        if any(not _PROFILE_NAME.fullmatch(name) for name in providers):
-            raise ValueError("invalid provider name")
+        if any(name not in _PROVIDER_PROFILES for name in providers):
+            raise ValueError("unknown provider profile; expected fast, strong, or local")
         return providers
 
     @model_validator(mode="after")

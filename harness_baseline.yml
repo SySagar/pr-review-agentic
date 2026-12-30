@@ -31,13 +31,18 @@ providers:
     base_url_env: LLM_BASE_URL
     model_env: LLM_MODEL
     api_key_env: LLM_API_KEY
+  strong:
+    kind: openai_compatible
+    base_url_env: STRONG_LLM_BASE_URL
+    model_env: STRONG_LLM_MODEL
+    api_key_env: STRONG_LLM_API_KEY
 
 routing:
   triage: fast
   validation: fast
   security: fast
   performance: fast
-  judge: fast
+  judge: strong
 
 fallback: null
 

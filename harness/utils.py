@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 
 from pydantic import BaseModel
 
+from harness.errors import ProviderConfigurationError
 from harness.schemas import Finding
 
 MAX_ERROR_CHARS = 500
@@ -17,6 +19,7 @@ __all__ = [
     "describe_error",
     "elapsed_ms",
     "extract_findings",
+    "resolve_env_value",
     "retry_prompt",
     "sanitize_untrusted_text",
     "truncate_text",
@@ -95,3 +98,22 @@ def elapsed_ms(started: float) -> int:
     """Return elapsed wall-clock time in whole milliseconds."""
 
     return int((time.perf_counter() - started) * 1000)
+
+
+def resolve_env_value(
+    env: Mapping[str, str],
+    env_name: str,
+    *,
+    profile: str,
+    default: str | None = None,
+) -> str:
+    """Resolve one profile's environment variable, default, or config error."""
+
+    value = env.get(env_name, "").strip()
+    if value:
+        return value
+    if default is not None:
+        return default
+    raise ProviderConfigurationError(
+        f"provider profile {profile!r} requires environment variable {env_name}"
+    )

@@ -58,12 +58,12 @@ def test_baseline_yaml_loads_and_matches_current_defaults() -> None:
             "validation": "fast",
             "security": "fast",
             "performance": "fast",
-            "judge": "fast",
+            "judge": "strong",
         },
         "fallback": None,
         "observability": {"trace": "jsonl", "capture_content": False},
     }
-    assert set(spec.providers) == {"fast"}
+    assert set(spec.providers) == {"fast", "strong"}
     assert spec.providers["fast"].model_dump(mode="json") == {
         "kind": "openai_compatible",
         "base_url_env": "LLM_BASE_URL",
@@ -72,6 +72,7 @@ def test_baseline_yaml_loads_and_matches_current_defaults() -> None:
         "input_cost_per_million": None,
         "output_cost_per_million": None,
     }
+    assert spec.providers["strong"].base_url_env == "STRONG_LLM_BASE_URL"
     assert len(spec.config_hash) == 64
 
 
@@ -183,7 +184,7 @@ def test_provider_env_names_are_validated() -> None:
 
     with pytest.raises(HarnessConfigError, match="invalid environment variable name"):
         load_harness_yaml(build_harness_yaml(providers={"fast": {"api_key_env": "bad-name"}}))
-    with pytest.raises(HarnessConfigError, match="invalid provider name"):
+    with pytest.raises(HarnessConfigError, match="unknown provider profile"):
         load_harness_yaml(
             build_harness_yaml(
                 providers={

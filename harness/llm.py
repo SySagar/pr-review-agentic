@@ -67,6 +67,9 @@ class LLMClient:
         base_backoff_seconds: float = BASE_BACKOFF_SECONDS,
         trace: TraceRecorder | None = None,
         budget: BudgetGuard | NoOpBudgetGuard | None = None,
+        profile_name: str | None = None,
+        input_cost_per_million: float | None = None,
+        output_cost_per_million: float | None = None,
     ) -> None:
         if max_retries < 0:
             raise ValueError("max_retries must be non-negative")
@@ -81,6 +84,9 @@ class LLMClient:
         self._stats = LLMStats()
         self._trace = trace if trace is not None else NoOpTraceRecorder()
         self._budget = budget if budget is not None else NoOpBudgetGuard()
+        self._profile_name = profile_name
+        self._input_cost_per_million = input_cost_per_million
+        self._output_cost_per_million = output_cost_per_million
 
     @property
     def stats(self) -> LLMStats:
@@ -164,13 +170,16 @@ class LLMClient:
             span.set_attribute(
                 "call_metrics",
                 {
-                    "provider": getattr(self._transport, "provider", None),
+                    "provider": self._profile_name or getattr(self._transport, "provider", None),
                     "model": getattr(self._transport, "model", None),
                     "prompt_tokens": prompt_tokens,
                     "completion_tokens": completion_tokens,
                     "total_tokens": total_tokens,
                     "estimated_cost": _estimated_cost(
-                        self._transport, prompt_tokens, completion_tokens
+                        prompt_tokens,
+                        completion_tokens,
+                        self._input_cost_per_million,
+                        self._output_cost_per_million,
                     ),
                 },
             )
@@ -228,9 +237,12 @@ def _usage_tokens(response: Any) -> tuple[int, int]:
     return int(prompt), int(completion)
 
 
-def _estimated_cost(transport: Any, prompt_tokens: int, completion_tokens: int) -> float | None:
-    input_rate = getattr(transport, "input_cost_per_million", None)
-    output_rate = getattr(transport, "output_cost_per_million", None)
+def _estimated_cost(
+    prompt_tokens: int,
+    completion_tokens: int,
+    input_rate: float | None,
+    output_rate: float | None,
+) -> float | None:
     if input_rate is None and output_rate is None:
         return None
     return (prompt_tokens * (input_rate or 0) + completion_tokens * (output_rate or 0)) / 1_000_000
